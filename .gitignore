@@ -1,0 +1,8 @@
+# Persisted continuous relay state folders
+bot relay/
+webhook relay/
+
+# Local secrets & configuration
+settings.json
+*.local.json
+blacklist.csv
