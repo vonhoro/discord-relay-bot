@@ -21,6 +21,12 @@ const RELAY_SETTINGS = {
     type: "webhook",
     ids: new Set(),
   },
+  "!ignore": {
+    continuos: true,
+    folder: "ignore relay",
+    type: "ignore",
+    ids: new Set(),
+  },
 };
 
 const WEBHOOK_SETTINGS = {};
@@ -412,6 +418,8 @@ const handleFolderSet = (folderName) => {
 const setupFromFileSystem = () => {
   const webhook = handleFolderSet("webhook relay");
   const bot = handleFolderSet("bot relay");
+  const ignore = handleFolderSet("ignore relay");
+  RELAY_SETTINGS["!ignore"]["ids"] = ignore;
   RELAY_SETTINGS["!relay"]["ids"] = bot;
   RELAY_SETTINGS["!relay-"]["ids"] = webhook;
 };
@@ -547,6 +555,9 @@ const resolveRelayAction = (rawContent, authorId) => {
       postType: RELAY_SETTINGS[code].type,
       relayedContent: rest.join(" "),
     };
+  }
+  if (RELAY_SETTINGS["!ignore"].ids.has(authorId)) {
+    return null;
   }
 
   if (RELAY_SETTINGS["!relay"].ids.has(authorId)) {
@@ -746,31 +757,48 @@ async function main() {
     const content = rawContent ?? "";
     const authorId = author["id"];
     const type = channel_type;
-    if (content === "!relay" || content === "!relay-") {
+    if (
+      content === "!relay" || content === "!relay-" || content === "!ignore"
+    ) {
       deleteMessage({
         channelId: channel_id,
         messageId: id,
       });
       const relayBotSettings = RELAY_SETTINGS["!relay"]["ids"];
       const relayWebhooSettings = RELAY_SETTINGS["!relay-"]["ids"];
+      const relayIgnoreSettings = RELAY_SETTINGS["!ignore"]["ids"];
       if (content === "!relay") {
         if (relayBotSettings.has(authorId)) {
           removeContinuosRelay({ command: content, id: authorId });
         } else {
           addContinuosRelay({ command: content, id: authorId });
           removeContinuosRelay({ command: "!relay-", id: authorId });
+          removeContinuosRelay({ command: "!ignore", id: authorId });
         }
         return;
       }
+      if (content === "!relay-") {
+        if (relayWebhooSettings.has(authorId)) {
+          removeContinuosRelay({ command: content, id: authorId });
+        } else {
+          addContinuosRelay({ command: content, id: authorId });
+          removeContinuosRelay({ command: "!relay", id: authorId });
+          removeContinuosRelay({ command: "!ignore", id: authorId });
+        }
 
-      if (relayWebhooSettings.has(authorId)) {
-        removeContinuosRelay({ command: content, id: authorId });
-      } else {
-        addContinuosRelay({ command: content, id: authorId });
-        removeContinuosRelay({ command: "!relay", id: authorId });
+        return;
       }
+      if (content === "!ignore") {
+        if (relayIgnoreSettings.has(authorId)) {
+          removeContinuosRelay({ command: content, id: authorId });
+        } else {
+          addContinuosRelay({ command: content, id: authorId });
+          removeContinuosRelay({ command: "!relay", id: authorId });
+          removeContinuosRelay({ command: "!relay-", id: authorId });
+        }
 
-      return;
+        return;
+      }
     }
     const relayAction = resolveRelayAction(content, authorId);
     if (!relayAction) return;

@@ -1,6 +1,7 @@
 # Persisted continuous relay state folders
 bot relay/
 webhook relay/
+ignore relay/
 
 # Local secrets & configuration
 settings.json
