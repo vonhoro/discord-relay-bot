@@ -6,28 +6,30 @@ relays messages through either a **bot account** or **webhooks**, with support
 for threads, reply attribution, image re-uploads, keyword-triggered relays,
 self-deletion, and persistent user relay states.
 
----
-
 ## Features
 
 - **Dual relay modes**: One-shot (`!!` / `!!!`) and persistent (`!relay` /
   `!relay-`) relays as the bot or via webhook.
+
 - **Opt-out mode (`!ignore`)**: Persists an ignore state that suppresses
   continuous relays and blacklist triggers for that user.
+
 - **Self-service cleanup**: Delete relayed messages via `!delete` (replying to
   the message) or by reacting with `❌` within 5 minutes (backed by an in-memory
-  cache of up to 200 relayed messages).
+  cache of up to 2,000 relayed messages).
+
 - **Blacklist routing**: Automatically relays unmatched messages containing
   blacklisted words via webhook (`!relay-`).
+
 - **Context & media**: Preserves reply attribution (using embed footers or
   `-# <user_id>` markers), thread routing (`?thread_id=...`), and the first
   `image/*` attachment.
+
 - **Crash-safe state**: Persists `!relay`, `!relay-`, and `!ignore` user IDs as
   files on disk across restarts.
+
 - **Gateway resilience**: Handles heartbeats, `RESUME`, `IDENTIFY`, and
   exponential backoff reconnects.
-
----
 
 ## Setup
 
@@ -45,7 +47,9 @@ Create a `settings.json` file in the project root:
 
 - **`application_id`**: Your Discord application ID (used to identify/reuse
   bot-owned webhooks and resolve reply attribution).
+
 - **`token`**: Your Discord bot token.
+
 - **`allowedServers`**: Array of guild (server) IDs (as strings) where webhooks
   are prepared and relay triggers are active.
 
@@ -77,14 +81,12 @@ or
 deno -A index.js
 ```
 
----
-
 ## Commands, Triggers & Deletion
 
 ### Relay Commands & Modes
 
 | Trigger         | Type                | Behavior                                                                        |
-| --------------- | ------------------- | ------------------------------------------------------------------------------- |
+| :-------------- | :------------------ | :------------------------------------------------------------------------------ |
 | `!! <message>`  | One-shot            | Relays the message as the bot and deletes the original.                         |
 | `!!! <message>` | One-shot            | Relays the message via webhook and deletes the original.                        |
 | `!relay`        | Toggle (persistent) | Toggles continuous bot relay for the author; clears `!relay-` and `!ignore`.    |
@@ -95,6 +97,7 @@ deno -A index.js
   persistent mode, `hasBlacklistedWord()` tokenizes the lowercased text with
   `/[\p{L}\p{N}_]+/gu` and checks `blacklist.csv`. Matches automatically route
   through webhook relay (`!relay-`).
+
 - **Persistence**: Active user IDs are stored as files in `bot relay/`,
   `webhook relay/`, and `ignore relay/` (created automatically on startup).
 
@@ -103,11 +106,10 @@ deno -A index.js
 - **`!delete` (as a reply)**: Deletes the `!delete` message and, if
   `getProperReplyTo()` matches the caller's author ID, deletes the referenced
   relayed message.
+
 - **`❌` reaction**: Reacting with `❌` on a cached relayed message within **5
   minutes** of its snowflake timestamp deletes it if the reactor ID matches the
-  cached original author ID (`messageCache`, max 200 entries).
-
----
+  cached original author ID (`messageCache`, max 2,000 entries).
 
 ## How It Works
 
@@ -116,8 +118,10 @@ deno -A index.js
 - **State Recovery**: `setupFromFileSystem()` reads persisted user IDs from
   `bot relay/`, `webhook relay/`, and `ignore relay/` (creating missing
   directories).
+
 - **Blacklist Loading**: `loadBlacklist("blacklist.csv")` loads terms into a
   lowercased `Set` for `O(1)` token lookups across casings.
+
 - **Webhook Setup**: For each guild in `allowedServers`, `channelPrep()` fetches
   existing webhooks, caches URLs owned by `application_id`, and creates
   `"Rothbard Relay"` webhooks for text (`0`), announcement (`5`), and forum
@@ -127,15 +131,19 @@ deno -A index.js
 
 - **Bot vs. Webhook Posts**: `relayMessage()` posts via `createMessage()` (embed
   with author/nickname/avatar and user ID in footer) or `webhookPost()` (spoofed
-  username/avatar, `flags: 4096`, and trailing `-# <user_id>`), recording the
-  resulting message ID in `messageCache` before deleting the original.
+  username/avatar, `flags: 4096`, and trailing `-# <user_id>`), checking
+  `response.ok` and recording the resulting message ID in `messageCache` before
+  deleting the original.
+
 - **Replies**: `getProperReplyTo()` reads the original author ID from a
   referenced bot embed footer or webhook `-#` line, adding
   `-# In Response to: <@id>` (plus a jump link on webhook posts) with
   `allowed_mentions` restricted to that user.
+
 - **Threads**: Thread channel types (`10`, `11`, `12`) resolve their parent
   channel ID (cached in `THREADS_CHANNELS`) and append `?thread_id=<id>` on
   webhook posts.
+
 - **Images**: `manageAttachments()` picks the first `image/*` attachment,
   downloads it via `uploadImages()`, sends `multipart/form-data`, and embeds
   `attachment://<filename>`.
@@ -145,8 +153,10 @@ deno -A index.js
 - Connects to Discord Gateway v10 with `GUILDS` (`1 << 0`), `GUILD_MESSAGES`
   (`1 << 9`), `GUILD_MESSAGE_REACTIONS` (`1 << 10`), and `MESSAGE_CONTENT`
   (`1 << 15`) intents.
+
 - Tracks `sessionId` and `resumeGatewayUrl` on `READY` to attempt Resume
   (`op: 6`), falling back to Identify (`op: 2`) when needed.
+
 - Handles `op: 7` (Reconnect), `op: 9` (Invalid Session), and eligible close
   codes (`1000`, `1001`, `4000`, `4007`, `4009`) with exponential backoff and
   jitter.

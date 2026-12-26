@@ -28,12 +28,10 @@ const RELAY_SETTINGS = {
     ids: new Set(),
   },
 };
-const maxCacheSize = 200; // Never store more than 200 messages in memory
+const maxCacheSize = 2000;
 const messageCache = new Map();
 
 const addToCache = (messageId, authorId) => {
-  const ONE_MINUTE_MS = 60 * 1000;
-
   if (messageCache.size >= maxCacheSize) {
     const oldestKey = messageCache.keys().next().value;
     messageCache.delete(oldestKey);
@@ -100,10 +98,8 @@ const manageAttachments = (attachments = []) => {
 const getProperReplyTo = (referenced_message) => {
   if (!referenced_message) return;
 
-  console.log(referenced_message);
   const replyToId = referenced_message?.author?.id;
   const application_id = referenced_message?.application_id;
-  // content: "-# 233256224198492163",
   if (replyToId === settings["application_id"]) {
     return referenced_message["embeds"][0]["footer"]["text"];
   }
@@ -125,7 +121,7 @@ const webhookPost = async ({
   attachments = [],
   member,
   type,
-  referenced_message = {},
+  referenced_message,
 }) => {
   const { message_id, guild_id, channel_id } = message_reference;
 
@@ -187,7 +183,7 @@ const webhookPost = async ({
           method: "POST",
           body: formData,
         });
-
+        if (!r.ok) return;
         const m = await r.json();
 
         addToCache(m["id"], id);
@@ -209,7 +205,7 @@ const webhookPost = async ({
         body: JSON.stringify(payload),
       },
     );
-
+    if (!r.ok) return;
     const m = await r.json();
 
     addToCache(m["id"], id);
@@ -278,7 +274,7 @@ const createMessage = async (
   try {
     const { firstUrlImage = null, filename } = manageAttachments(attachments);
     const { username, id, avatar, global_name } = author;
-    const { message_id, guild_id, channel_id } = message_reference;
+    const { message_id } = message_reference;
     const { nick } = member;
 
     const properReplyId = getProperReplyTo(referenced_message);
@@ -357,6 +353,7 @@ const createMessage = async (
               body: formData,
             },
           );
+          if (!r.ok) return;
           const m = await r.json();
 
           addToCache(m["id"], id);
@@ -380,6 +377,7 @@ const createMessage = async (
           body: JSON.stringify(payload),
         },
       );
+      if (!r.ok) return;
       const m = await r.json();
 
       addToCache(m["id"], id);
@@ -680,7 +678,6 @@ async function main() {
 
   const ws = new WebSocket(`${gatewayUrl}?v=10&encoding=json`);
   let heartbeatTimer;
-  let lastSeq;
   let intentionalClose = false;
 
   const cleanupSocket = () => {
@@ -785,7 +782,6 @@ async function main() {
         message_id,
         message_author_id,
         channel_id,
-        guild_id,
         emoji = {},
       } = d;
 
@@ -794,7 +790,6 @@ async function main() {
 
       // Extract the timestamp from the snowflake ID
       const timestampMs = Number((BigInt(message_id) >> 22n) + DISCORD_EPOCH);
-      const messageDate = new Date(timestampMs);
 
       // You can now check your 2-minute rule using this timestamp:
       const ageInMilliseconds = Date.now() - timestampMs;
