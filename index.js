@@ -57,10 +57,8 @@ const getChannelIdFromThread = async ({ threadId }) => {
         headers: { Authorization: `Bot ${TOKEN}` },
       },
     );
-    console.log(res);
     if (!res.ok) return false;
     const channel = await res.json();
-    console.log(channel);
     THREADS_CHANNELS[threadId] = channel["parent_id"];
     return channel["parent_id"];
   } catch (error) {
@@ -693,7 +691,6 @@ async function main() {
   };
   ws.addEventListener("message", async (event) => {
     const payload = JSON.parse(String(event.data));
-    console.log(payload);
     if (payload.s !== null) {
       lastSeq = payload.s;
     }
@@ -803,7 +800,6 @@ async function main() {
       const ageInMilliseconds = Date.now() - timestampMs;
       const treshold = 5 * 60 * 1000;
 
-      console.log(messageDate);
       if (ageInMilliseconds > treshold) return;
       if (
         message_author_id === settings["application_id"] ||
