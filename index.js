@@ -28,13 +28,24 @@ const RELAY_SETTINGS = {
     ids: new Set(),
   },
 };
+const maxCacheSize = 200; // Never store more than 200 messages in memory
+const messageCache = new Map();
+
+const addToCache = (messageId, authorId) => {
+  const ONE_MINUTE_MS = 60 * 1000;
+
+  if (messageCache.size >= maxCacheSize) {
+    const oldestKey = messageCache.keys().next().value;
+    messageCache.delete(oldestKey);
+  }
+  messageCache.set(messageId, authorId);
+};
 
 const WEBHOOK_SETTINGS = {};
 const TOKEN = settings["token"];
 
 // GUILDS (1<<0) + GUILD_MESSAGES (1<<9) + MESSAGE_CONTENT (1<<15)
-const INTENTS = (1 << 0) | (1 << 9) | (1 << 15);
-
+const INTENTS = (1 << 0) | (1 << 9) | (1 << 10) | (1 << 15);
 const THREADS_CHANNELS = {};
 const getChannelIdFromThread = async ({ threadId }) => {
   if (THREADS_CHANNELS[threadId]) return THREADS_CHANNELS[threadId];
@@ -87,6 +98,27 @@ const manageAttachments = (attachments = []) => {
     }, { firstUrlImage: null })
     : { firstUrlImage: null };
 };
+
+const getProperReplyTo = (referenced_message) => {
+  if (!referenced_message) return;
+
+  console.log(referenced_message);
+  const replyToId = referenced_message?.author?.id;
+  const application_id = referenced_message?.application_id;
+  // content: "-# 233256224198492163",
+  if (replyToId === settings["application_id"]) {
+    return referenced_message["embeds"][0]["footer"]["text"];
+  }
+
+  if (application_id === settings["application_id"]) {
+    const theContent = referenced_message["content"].split("\n-#");
+    if (theContent.length === 0) return;
+    if (theContent.length === 1) {
+      return theContent[0].replace("-#", "").trim();
+    }
+    return theContent.at(-1).trim();
+  }
+};
 const webhookPost = async ({
   author,
   content,
@@ -99,16 +131,8 @@ const webhookPost = async ({
 }) => {
   const { message_id, guild_id, channel_id } = message_reference;
 
-  const replyToId = referenced_message?.author?.id;
-  const application_id = referenced_message?.application_id;
-  let properReplyId = "";
-  if (replyToId) {
-    properReplyId = replyToId === settings["application_id"]
-      ? referenced_message["embeds"][0]["footer"]["text"]
-      : application_id === settings["application_id"]
-      ? referenced_message["content"].split("\n-#").at(-1).trim()
-      : replyToId;
-  }
+  const properReplyId = getProperReplyTo(referenced_message);
+
   const replyToUrl = message_id
     ? `https://discord.com/channels/${guild_id}/${channel_id}/${message_id}`
     : null;
@@ -146,11 +170,10 @@ const webhookPost = async ({
     const theChannel = await getChannelIdFromThread({ threadId: channelId });
 
     if (!theChannel) return;
-    url = `${WEBHOOK_SETTINGS[theChannel]}?thread_id=${channelId}`;
+    url = `${WEBHOOK_SETTINGS[theChannel]}?wait=true&thread_id=${channelId}`;
   } else {
-    url = WEBHOOK_SETTINGS[channelId];
+    url = `${WEBHOOK_SETTINGS[channelId]}?wait=true`;
   }
-
   if (firstUrlImage) {
     const { bytes, contentType } = await uploadImages(firstUrlImage);
     if (bytes) {
@@ -161,16 +184,26 @@ const webhookPost = async ({
         new Blob([bytes], { type: contentType }),
         filename,
       );
-      await fetch(url, {
-        method: "POST",
-        body: formData,
-      });
-      return true;
+      try {
+        const r = await fetch(url, {
+          method: "POST",
+          body: formData,
+        });
+
+        const m = await r.json();
+
+        addToCache(m["id"], id);
+
+        return true;
+      } catch (error) {
+        console.log(error);
+        return;
+      }
     }
   }
 
   try {
-    await fetch(
+    const r = await fetch(
       url,
       {
         method: "POST",
@@ -178,6 +211,10 @@ const webhookPost = async ({
         body: JSON.stringify(payload),
       },
     );
+
+    const m = await r.json();
+
+    addToCache(m["id"], id);
 
     return true;
   } catch (err) {
@@ -246,16 +283,7 @@ const createMessage = async (
     const { message_id, guild_id, channel_id } = message_reference;
     const { nick } = member;
 
-    const replyToId = referenced_message?.author?.id;
-    const application_id = referenced_message?.application_id;
-    let properReplyId = "";
-    if (replyToId) {
-      properReplyId = replyToId === settings["application_id"]
-        ? referenced_message["embeds"][0]["footer"]["text"]
-        : application_id === settings["application_id"]
-        ? referenced_message["content"].split("\n-#").at(-1).trim()
-        : undefined;
-    }
+    const properReplyId = getProperReplyTo(referenced_message);
 
     const payload = {
       content: properReplyId
@@ -319,34 +347,49 @@ const createMessage = async (
           new Blob([bytes], { type: contentType }),
           filename,
         );
+        try {
+          const r = await fetch(
+            `https://discord.com/api/v10/channels/${channelId}/messages`,
+            {
+              method: "POST",
+              headers: {
+                Authorization: `Bot ${TOKEN}`,
+              },
 
-        await fetch(
-          `https://discord.com/api/v10/channels/${channelId}/messages`,
-          {
-            method: "POST",
-            headers: {
-              Authorization: `Bot ${TOKEN}`,
+              body: formData,
             },
+          );
+          const m = await r.json();
 
-            body: formData,
-          },
-        );
-        return true;
+          addToCache(m["id"], id);
+
+          return true;
+        } catch (error) {
+          console.log(error);
+          return;
+        }
       }
     }
-
-    const r = await fetch(
-      `https://discord.com/api/v10/channels/${channelId}/messages`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bot ${TOKEN}`,
-          "Content-Type": "application/json",
+    try {
+      const r = await fetch(
+        `https://discord.com/api/v10/channels/${channelId}/messages`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bot ${TOKEN}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
         },
-        body: JSON.stringify(payload),
-      },
-    );
-    return true;
+      );
+      const m = await r.json();
+
+      addToCache(m["id"], id);
+      return true;
+    } catch (error) {
+      console.log(error);
+      return;
+    }
   } catch (err) {
     console.log(err);
   }
@@ -650,6 +693,7 @@ async function main() {
   };
   ws.addEventListener("message", async (event) => {
     const payload = JSON.parse(String(event.data));
+    console.log(payload);
     if (payload.s !== null) {
       lastSeq = payload.s;
     }
@@ -738,6 +782,42 @@ async function main() {
       console.log("Gateway session resumed.");
       return;
     }
+    if (t === "MESSAGE_REACTION_ADD") {
+      const {
+        user_id,
+        message_id,
+        message_author_id,
+        channel_id,
+        guild_id,
+        emoji = {},
+      } = d;
+
+      if (emoji["name"] !== "❌") return;
+      const DISCORD_EPOCH = 1420070400000n;
+
+      // Extract the timestamp from the snowflake ID
+      const timestampMs = Number((BigInt(message_id) >> 22n) + DISCORD_EPOCH);
+      const messageDate = new Date(timestampMs);
+
+      // You can now check your 2-minute rule using this timestamp:
+      const ageInMilliseconds = Date.now() - timestampMs;
+      const treshold = 5 * 60 * 1000;
+
+      console.log(messageDate);
+      if (ageInMilliseconds > treshold) return;
+      if (
+        message_author_id === settings["application_id"] ||
+        !message_author_id
+      ) {
+        const theRealAuthor = messageCache.get(message_id);
+        if (theRealAuthor === user_id) {
+          deleteMessage({
+            channelId: channel_id,
+            messageId: message_id,
+          });
+        }
+      }
+    }
     if (t !== "MESSAGE_CREATE") return;
     if (!d) return;
     const {
@@ -757,6 +837,23 @@ async function main() {
     const content = rawContent ?? "";
     const authorId = author["id"];
     const type = channel_type;
+
+    // const getProperReplyTo = (referenced_message) => {
+    if (content === "!delete") {
+      const referenceId = getProperReplyTo(referenced_message);
+      deleteMessage({
+        channelId: channel_id,
+        messageId: id,
+      });
+      if (referenceId === authorId) {
+        deleteMessage({
+          channelId: referenced_message["channel_id"],
+          messageId: referenced_message["id"],
+        });
+      }
+
+      return;
+    }
     if (
       content === "!relay" || content === "!relay-" || content === "!ignore"
     ) {
